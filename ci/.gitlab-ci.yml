@@ -1,0 +1,105 @@
+# =============================================================================
+# .gitlab-ci.yml — GitLab CI Performance Testing Pipeline
+# Author: Hitesh Patil
+#
+# This pipeline adds a "performance" stage to your existing CI/CD flow.
+# Performance tests run on every push to main/release branches and nightly.
+# =============================================================================
+
+image: python:3.11-slim
+
+variables:
+  JMETER_VERSION: "5.6.3"
+  JMETER_HOME:    "/opt/apache-jmeter-${JMETER_VERSION}"
+  TEST_TYPE:      "load"
+  ENVIRONMENT:    "staging"
+  USERS:          "500"
+  DURATION:       "300"
+
+stages:
+  - build
+  - test
+  - performance
+  - deploy
+
+# ── Install JMeter (shared setup) ─────────────────────────────────────────────
+.install_jmeter: &install_jmeter
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq wget default-jre
+    - wget -q "https://downloads.apache.org//jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz" -O /tmp/jmeter.tgz
+    - tar -xzf /tmp/jmeter.tgz -C /opt/
+    - chmod +x ${JMETER_HOME}/bin/jmeter
+    - pip install -q --no-cache-dir -r requirements.txt 2>/dev/null || true
+    - echo "✅ JMeter ${JMETER_VERSION} installed"
+
+# ── Load Test (runs on every push to main / release) ──────────────────────────
+performance:load:
+  stage: performance
+  <<: *install_jmeter
+  script:
+    - bash scripts/run_test.sh
+        --test     ${TEST_TYPE}
+        --env      ${ENVIRONMENT}
+        --users    ${USERS}
+        --duration ${DURATION}
+        --report
+  artifacts:
+    when: always
+    paths:
+      - reports/
+    expire_in: 30 days
+    reports:
+      junit: reports/**/results.xml
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+  allow_failure: false
+
+# ── Stress Test (manual trigger only) ─────────────────────────────────────────
+performance:stress:
+  stage: performance
+  <<: *install_jmeter
+  variables:
+    TEST_TYPE: "stress"
+    USERS:     "2000"
+    DURATION:  "600"
+  script:
+    - bash scripts/run_test.sh
+        --test     stress
+        --env      ${ENVIRONMENT}
+        --users    ${USERS}
+        --duration ${DURATION}
+        --report
+  artifacts:
+    when: always
+    paths:
+      - reports/
+    expire_in: 7 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+  allow_failure: true
+
+# ── Nightly Soak Test ─────────────────────────────────────────────────────────
+performance:soak:
+  stage: performance
+  <<: *install_jmeter
+  variables:
+    TEST_TYPE: "soak"
+    USERS:     "300"
+    DURATION:  "3600"
+  script:
+    - bash scripts/run_test.sh
+        --test     soak
+        --env      ${ENVIRONMENT}
+        --users    ${USERS}
+        --duration ${DURATION}
+        --report
+  artifacts:
+    when: always
+    paths:
+      - reports/
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  allow_failure: true

@@ -1,0 +1,11 @@
+username,password,user_type,region
+testuser1@example.com,TestPass@123,premium,us-east
+testuser2@example.com,TestPass@456,standard,us-west
+testuser3@example.com,TestPass@789,admin,eu-west
+testuser4@example.com,TestPass@101,premium,ap-south
+testuser5@example.com,TestPass@112,standard,us-east
+testuser6@example.com,TestPass@131,premium,us-west
+testuser7@example.com,TestPass@415,standard,eu-west
+testuser8@example.com,TestPass@161,premium,ap-south
+testuser9@example.com,TestPass@718,standard,us-east
+testuser10@example.com,TestPass@192,admin,us-west

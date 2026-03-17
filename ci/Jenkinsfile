@@ -1,0 +1,128 @@
+// =============================================================================
+// Jenkinsfile — Performance Testing Pipeline
+// Author: Hitesh Patil
+//
+// Triggers:
+//   - Push to main or release/* branches
+//   - Nightly scheduled run at 2 AM
+//   - Manual build with parameters
+// =============================================================================
+
+pipeline {
+
+    agent any
+
+    // ── Parameters (override on manual trigger) ───────────────────────────────
+    parameters {
+        choice(name: 'TEST_TYPE',    choices: ['load', 'stress', 'spike', 'soak'], description: 'Type of performance test')
+        choice(name: 'ENVIRONMENT',  choices: ['staging', 'dev', 'prod'],          description: 'Target environment')
+        string(name: 'USERS',        defaultValue: '500',                           description: 'Concurrent users')
+        string(name: 'DURATION',     defaultValue: '300',                           description: 'Test duration (seconds)')
+    }
+
+    // ── Triggers ──────────────────────────────────────────────────────────────
+    triggers {
+        // Nightly at 2 AM on weekdays
+        cron('0 2 * * 1-5')
+    }
+
+    environment {
+        JMETER_HOME   = '/opt/apache-jmeter'
+        RESULTS_DIR   = "reports/${params.TEST_TYPE}_${BUILD_NUMBER}"
+        PYTHON        = 'python3'
+    }
+
+    stages {
+
+        // ── Stage 1: Checkout ─────────────────────────────────────────────────
+        stage('Checkout') {
+            steps {
+                checkout scm
+                echo "✅ Code checked out — Branch: ${env.BRANCH_NAME}"
+            }
+        }
+
+        // ── Stage 2: Validate Config ──────────────────────────────────────────
+        stage('Validate Config') {
+            steps {
+                sh """
+                    echo "▶  Validating environment config..."
+                    test -f config/environments.properties || (echo '❌ environments.properties missing' && exit 1)
+                    test -f config/thresholds.properties   || (echo '❌ thresholds.properties missing' && exit 1)
+                    test -f test-plans/${params.TEST_TYPE}_test.jmx || (echo '❌ Test plan missing' && exit 1)
+                    echo "✅ Config validation passed"
+                """
+            }
+        }
+
+        // ── Stage 3: Run Performance Test ─────────────────────────────────────
+        stage('Run Performance Test') {
+            steps {
+                echo "▶  Running ${params.TEST_TYPE} test on ${params.ENVIRONMENT} with ${params.USERS} users for ${params.DURATION}s"
+                sh """
+                    bash scripts/run_test.sh \
+                        --test      ${params.TEST_TYPE} \
+                        --env       ${params.ENVIRONMENT} \
+                        --users     ${params.USERS} \
+                        --duration  ${params.DURATION}
+                """
+            }
+        }
+
+        // ── Stage 4: Parse Results & Check Thresholds ─────────────────────────
+        stage('Check Thresholds') {
+            steps {
+                sh """
+                    ${PYTHON} scripts/parse_results.py \
+                        --results   ${RESULTS_DIR}/results.jtl \
+                        --thresholds config/thresholds.properties \
+                        --output    ${RESULTS_DIR}/summary.txt
+                    cat ${RESULTS_DIR}/summary.txt
+                """
+            }
+        }
+
+        // ── Stage 5: Generate HTML Report ─────────────────────────────────────
+        stage('Generate Report') {
+            steps {
+                sh "bash scripts/generate_report.sh ${RESULTS_DIR}/results.jtl ${RESULTS_DIR}/html-report"
+            }
+            post {
+                always {
+                    // Publish HTML report in Jenkins UI
+                    publishHTML(target: [
+                        allowMissing:          false,
+                        alwaysLinkToLastBuild: true,
+                        keepAll:               true,
+                        reportDir:             "${RESULTS_DIR}/html-report",
+                        reportFiles:           'index.html',
+                        reportName:            "Performance Report - ${params.TEST_TYPE} #${BUILD_NUMBER}"
+                    ])
+                }
+            }
+        }
+    }
+
+    // ── Post Actions ──────────────────────────────────────────────────────────
+    post {
+        success {
+            echo "✅ Performance test PASSED — All thresholds met"
+            // emailext(
+            //   subject: "✅ Perf Test PASSED — ${params.TEST_TYPE} #${BUILD_NUMBER}",
+            //   body:    readFile("${RESULTS_DIR}/summary.txt"),
+            //   to:      "hiteshdpatil1@gmail.com"
+            // )
+        }
+        failure {
+            echo "❌ Performance test FAILED — Threshold breach detected"
+            // emailext(
+            //   subject: "❌ Perf Test FAILED — ${params.TEST_TYPE} #${BUILD_NUMBER}",
+            //   body:    readFile("${RESULTS_DIR}/summary.txt"),
+            //   to:      "hiteshdpatil1@gmail.com"
+            // )
+        }
+        always {
+            archiveArtifacts artifacts: "${RESULTS_DIR}/**/*", allowEmptyArchive: true
+        }
+    }
+}

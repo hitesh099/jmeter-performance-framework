@@ -1,0 +1,11 @@
+endpoint,method,expected_status,description
+/users,GET,200,Get all users
+/users/{id},GET,200,Get user by ID
+/users,POST,201,Create new user
+/users/{id},PUT,200,Update user
+/products,GET,200,List products
+/products/{id},GET,200,Get product detail
+/orders,GET,200,List orders
+/orders,POST,201,Create order
+/health,GET,200,Health check
+/metrics,GET,200,App metrics
